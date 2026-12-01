@@ -280,6 +280,32 @@ func TestCoreRejectsMixedNativeSWResample(t *testing.T) {
 	}
 }
 
+func TestCoreContinuesAfterSupportedNameAlias(t *testing.T) {
+	// Android resolves every version probe to the same unversioned APK names.
+	// Simulate that linker behavior on every test host, including path probing.
+	for _, paths := range [][]string{nil, {"/application"}} {
+		fake := newFakeDynamicLoader(map[string]uint32{})
+		for _, candidate := range abi.Supported() {
+			fake.versions[platformLibraryName("avutil", candidate.AVUtilMajor)] = version(60, 8, 100)
+			fake.versions[platformLibraryName("avcodec", candidate.AVCodecMajor)] = version(62, 11, 100)
+			fake.versions[platformLibraryName("avformat", candidate.AVFormatMajor)] = version(62, 3, 100)
+		}
+		core, err := selectCoreLibrariesFromSearchPaths(fake.loader(), paths)
+		if err != nil {
+			t.Fatalf("supported alias with paths %v: %v", paths, err)
+		}
+		if core.layout.FFmpegMajor != 8 {
+			t.Fatalf("selected family %d, want 8", core.layout.FFmpegMajor)
+		}
+		closeCoreLibraries(fake.loader(), core)
+		for _, name := range fake.handles {
+			if !fake.wasClosed(name) {
+				t.Errorf("alias probe leaked %s", name)
+			}
+		}
+	}
+}
+
 func TestValidateLibraryVersionFFmpeg8(t *testing.T) {
 	layout, ok := abi.ForFFmpegMajor(8)
 	if !ok {
