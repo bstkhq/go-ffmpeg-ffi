@@ -104,7 +104,7 @@ func swresampleImportThunk(file *pe.File) (uint32, error) {
 		if end < 0 {
 			return 0, fmt.Errorf("unterminated PE import name")
 		}
-		if strings.EqualFold(string(name[:end]), "swresample-4.dll") {
+		if strings.EqualFold(string(name[:end]), "swresample-4.dll") || strings.EqualFold(string(name[:end]), "swresample.dll") {
 			if thunk == 0 || uint64(thunk)+8 > uint64(header.SizeOfImage) {
 				return 0, fmt.Errorf("invalid swresample import address")
 			}
