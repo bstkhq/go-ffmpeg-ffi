@@ -204,7 +204,6 @@ func TestValidateVersionInfoSupportedFamilies(t *testing.T) {
 		ffmpeg                    int
 		avutil, avcodec, avformat uint32
 	}{
-		{ffmpeg: 5, avutil: 57, avcodec: 59, avformat: 59},
 		{ffmpeg: 6, avutil: 58, avcodec: 60, avformat: 60},
 		{ffmpeg: 7, avutil: 59, avcodec: 61, avformat: 61},
 		{ffmpeg: 8, avutil: 60, avcodec: 62, avformat: 62},
@@ -225,11 +224,6 @@ func TestValidateVersionInfoSupportedFamilies(t *testing.T) {
 				RuntimeAVUtil:      shimTestVersion(tt.avutil, 1, 0),
 				RuntimeAVCodec:     shimTestVersion(tt.avcodec, 1, 0),
 				RuntimeAVFormat:    shimTestVersion(tt.avformat, 1, 0),
-			}
-			if tt.ffmpeg == 5 {
-				info.RuntimeAVUtil = shimTestVersion(57, 28, 100)
-				info.RuntimeAVCodec = shimTestVersion(59, 37, 100)
-				info.RuntimeAVFormat = shimTestVersion(59, 27, 100)
 			}
 			got, err := validateVersionInfo(core, info)
 			if err != nil {
@@ -285,20 +279,6 @@ func TestValidateVersionInfoRejectsMismatches(t *testing.T) {
 	ffmpeg8, _ := abi.ForFFmpegMajor(8)
 	if _, err := validateVersionInfo(ffmpeg8, valid); err == nil {
 		t.Fatal("shim for FFmpeg 7 was accepted with an FFmpeg 8 core")
-	}
-}
-
-func TestValidateVersionInfoRejectsFFmpeg50Runtime(t *testing.T) {
-	core, _ := abi.ForFFmpegMajor(5)
-	info := VersionInfo{
-		API: APIVersion, ContractID: ContractID,
-		BuildAVUtilMajor: 57, BuildAVCodecMajor: 59, BuildAVFormatMajor: 59,
-		RuntimeAVUtil:   shimTestVersion(57, 17, 100),
-		RuntimeAVCodec:  shimTestVersion(59, 18, 100),
-		RuntimeAVFormat: shimTestVersion(59, 16, 100),
-	}
-	if _, err := validateVersionInfo(core, info); err == nil {
-		t.Fatal("shim with a pre-5.1 runtime was accepted")
 	}
 }
 

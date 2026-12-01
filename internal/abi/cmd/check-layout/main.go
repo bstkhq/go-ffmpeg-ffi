@@ -28,9 +28,9 @@ func run() error {
 	}
 
 	layout, err := abi.Detect(
-		uint32(actual["libavutil_version"]),
-		uint32(actual["libavcodec_version"]),
-		uint32(actual["libavformat_version"]),
+		uint32(actual["libavutil"])<<16,
+		uint32(actual["libavcodec"])<<16,
+		uint32(actual["libavformat"])<<16,
 	)
 	if err != nil {
 		return err
@@ -90,7 +90,7 @@ func readProbeOutput() (map[string]uintptr, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read probe output: %w", err)
 	}
-	for _, key := range []string{"libavutil", "libavutil_version", "libavcodec", "libavcodec_version", "libavformat", "libavformat_version"} {
+	for _, key := range []string{"libavutil", "libavutil_version", "libavcodec", "libavformat"} {
 		if _, ok := values[key]; !ok {
 			return nil, fmt.Errorf("probe output is missing %s", key)
 		}

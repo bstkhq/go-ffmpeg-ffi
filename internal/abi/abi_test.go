@@ -21,13 +21,6 @@ func TestDetectSupportedLayouts(t *testing.T) {
 		codecWidth, codecPixelFormat, subtitleType, subtitleFlags        uintptr
 	}{
 		{
-			name: "FFmpeg 5.1", versions: [3]uint32{version(57, 28, 100), version(59, 37, 100), version(59, 27, 100)},
-			ffmpeg: 5, duration: 72, interruptCallback: 200, frameSampleRate: 208, frameFlags: 316,
-			frameLegacyKeyFrame: 120,
-			codecParFormat:      28, codecParSampleRate: 116, channelLayout: 920,
-			codecWidth: 116, codecPixelFormat: 136, subtitleType: 72, subtitleFlags: 96,
-		},
-		{
 			name: "FFmpeg 6", versions: [3]uint32{version(58, 29, 100), version(60, 31, 102), version(60, 16, 100)},
 			ffmpeg: 6, duration: 72, interruptCallback: 200, frameSampleRate: 208, frameFlags: 316,
 			frameLegacyKeyFrame: 120,
@@ -131,23 +124,12 @@ func TestDetectRejectsUnknownMajor(t *testing.T) {
 
 func TestSupportedPreferenceOrder(t *testing.T) {
 	got := Supported()
-	if len(got) != 5 {
-		t.Fatalf("Supported() returned %d layouts, want 5", len(got))
+	if len(got) != 4 {
+		t.Fatalf("Supported() returned %d layouts, want 4", len(got))
 	}
-	for i, want := range []int{9, 8, 7, 6, 5} {
+	for i, want := range []int{9, 8, 7, 6} {
 		if got[i].FFmpegMajor != want {
 			t.Fatalf("Supported()[%d] = FFmpeg %d, want %d", i, got[i].FFmpegMajor, want)
-		}
-	}
-}
-
-func TestDetectRejectsFFmpeg50AndIncomplete51Tuple(t *testing.T) {
-	minimum := [3]uint32{version(57, 28, 100), version(59, 37, 100), version(59, 27, 100)}
-	for i := range minimum {
-		versions := minimum
-		versions[i]--
-		if _, err := Detect(versions[0], versions[1], versions[2]); !errors.Is(err, ErrUnsupported) {
-			t.Fatalf("accepted pre-5.1 tuple %#v: %v", versions, err)
 		}
 	}
 }

@@ -28,18 +28,17 @@ not guarantee MediaCodec, VideoToolbox, D3D11VA, a particular codec profile, or
 
 ## Compatibility
 
-The loader supports coherent FFmpeg 5.1, 6.x, 7.x, 8.x, and 9.x shared-library
+The loader supports coherent FFmpeg 6.x, 7.x, 8.x, and 9.x shared-library
 families. CI currently builds and tests these releases on Linux amd64:
 
 | Release line | Pinned test release |
 | --- | --- |
-| 5.1 | 5.1.9 |
 | 6.0 / 6.1 | 6.0.1 / 6.1.6 |
 | 7.0 / 7.1 | 7.0.3 / 7.1.5 |
 | 8.0 / 8.1 | 8.0.3 / 8.1.2 |
 | 9.0 | 9.0.1 |
 
-FFmpeg 5.0, 4.x and older, development snapshots, and future major versions are
+FFmpeg 4.x and older, development snapshots, and future major versions are
 rejected until explicitly qualified. See the full
 [support and validation matrix](docs/support.md) for the distinction between
 compilation, runtime integration, emulator evidence, and physical-device
@@ -47,7 +46,7 @@ qualification.
 
 | Operating system | Current validation |
 | --- | --- |
-| Linux | Native runtime and the complete FFmpeg 5.1–9 release matrix on amd64; additional FFmpeg 5.1 arm64 runtime CI. |
+| Linux | Native runtime and the complete FFmpeg 6–9 release matrix on amd64; arm64 source and shim support. |
 | macOS | Native runtime on Intel and Apple Silicon. |
 | Windows | Native runtime with FFmpeg 9.0.1 on amd64; complete compilation on arm64. |
 | Android | API 33+ compilation on arm64 and x86-64; prolonged H.264/AAC playback and lifecycle tests on an API 33 x86-64 emulator. |

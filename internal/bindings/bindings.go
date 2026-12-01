@@ -187,7 +187,7 @@ func selectCoreLibrariesByName(loader dynamicLoader, failures []string) (coreLib
 	failures = append(failures, fmt.Sprintf("unversioned: %v", err))
 
 	return coreLibraries{}, fmt.Errorf(
-		"%w: no complete FFmpeg 5.1, 6, 7, 8, or 9 core set found (%s)",
+		"%w: no complete FFmpeg 6, 7, 8, or 9 core set found (%s)",
 		ErrLibraryNotFound, strings.Join(failures, "; "),
 	)
 }

@@ -396,18 +396,13 @@ func validateVersionInfo(core abi.Layout, info VersionInfo) (VersionInfo, error)
 		return VersionInfo{}, fmt.Errorf("shim contract %#016x, expected %#016x", info.ContractID, ContractID)
 	}
 
-	// The shim contract exposes build majors only. Match that tuple without
-	// fabricating zero minor versions, then apply minimum runtime versions
-	// through Detect below (in particular, distinguish FFmpeg 5.1 from 5.0).
-	var buildLayout abi.Layout
-	for _, candidate := range abi.Supported() {
-		if uint32(candidate.AVUtilMajor) == info.BuildAVUtilMajor && uint32(candidate.AVCodecMajor) == info.BuildAVCodecMajor && uint32(candidate.AVFormatMajor) == info.BuildAVFormatMajor {
-			buildLayout = candidate
-			break
-		}
-	}
-	if buildLayout.FFmpegMajor == 0 {
-		return VersionInfo{}, fmt.Errorf("unsupported build-time FFmpeg tuple %d/%d/%d: %w", info.BuildAVUtilMajor, info.BuildAVCodecMajor, info.BuildAVFormatMajor, abi.ErrUnsupported)
+	buildLayout, err := abi.Detect(
+		info.BuildAVUtilMajor<<16,
+		info.BuildAVCodecMajor<<16,
+		info.BuildAVFormatMajor<<16,
+	)
+	if err != nil {
+		return VersionInfo{}, fmt.Errorf("unsupported build-time FFmpeg tuple: %w", err)
 	}
 	runtimeLayout, err := abi.Detect(info.RuntimeAVUtil, info.RuntimeAVCodec, info.RuntimeAVFormat)
 	if err != nil {
