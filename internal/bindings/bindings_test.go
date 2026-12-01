@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestFindLibraryVersions(t *testing.T) {
 	// We just test that the function doesn't panic
 
 	// Try to find avutil (most basic FFmpeg library)
-	versions := []int{61, 60, 59, 58}
+	versions := []int{61, 60, 59, 58, 57}
 	_, err := FindLibrary("avutil", versions)
 
 	// We don't fail if FFmpeg isn't installed - just log
@@ -64,6 +65,40 @@ func TestSelectCoreLibrariesPrefersNewestCompleteFamily(t *testing.T) {
 	}
 	if !fake.wasClosed(platformLibraryName("avutil", 60)) {
 		t.Fatal("partial FFmpeg 8 family was not closed before selecting FFmpeg 7")
+	}
+}
+
+func TestSelectCoreLibrariesFFmpeg51Minimum(t *testing.T) {
+	for _, supported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("supported=%v", supported), func(t *testing.T) {
+			util := version(57, 28, 100)
+			if !supported {
+				util = version(57, 17, 100) // FFmpeg 5.0 lacks AVChannelLayout.
+			}
+			fake := newFakeDynamicLoader(map[string]uint32{
+				platformLibraryName("avutil", 57):   util,
+				platformLibraryName("avcodec", 59):  version(59, 37, 100),
+				platformLibraryName("avformat", 59): version(59, 27, 100),
+			})
+			core, err := selectCoreLibraries(fake.loader())
+			if supported {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if core.layout.FFmpegMajor != 5 {
+					t.Fatalf("selected FFmpeg %d, want 5.1", core.layout.FFmpegMajor)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "requires at least the 5.1 core tuple") {
+				t.Fatalf("FFmpeg 5.0 error = %v, want minimum-version diagnostic", err)
+			}
+			for name := range fake.versions {
+				if !fake.wasClosed(name) {
+					t.Errorf("unsupported library %s was not closed", name)
+				}
+			}
+		})
 	}
 }
 
@@ -152,6 +187,39 @@ func TestLibraryCandidatesTryUnversionedLast(t *testing.T) {
 	}
 	if !seenUnversioned {
 		t.Fatal("libraryCandidates omitted the requested unversioned fallback")
+	}
+}
+
+func TestValidateSharedSWResampleMajor(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		family    int
+		version   uint32
+		wantError bool
+	}{
+		{"5.1 native", 5, version(4, 7, 100), false},
+		{"5.1 patch", 5, version(4, 7, 101), false},
+		{"5.1 rejects 5.0", 5, version(4, 6, 100), true},
+		{"5.1 rejects 6.0", 5, version(4, 10, 100), true},
+		{"5.1 rejects 6.1", 5, version(4, 12, 100), true},
+		{"6.0 native", 6, version(4, 10, 100), false},
+		{"6.1 native", 6, version(4, 12, 100), false},
+		{"6.x rejects 5.1", 6, version(4, 7, 100), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			layout, ok := abi.ForFFmpegMajor(test.family)
+			if !ok {
+				t.Fatal("missing ABI family")
+			}
+			err := validateLibraryVersion(layout, "swresample", test.version)
+			if test.wantError {
+				if !errors.Is(err, abi.ErrUnsupported) {
+					t.Fatalf("got %v, want ErrUnsupported", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

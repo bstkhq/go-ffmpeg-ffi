@@ -26,7 +26,9 @@ int main(void) {
     printf("libavutil=%d\n", LIBAVUTIL_VERSION_MAJOR);
     printf("libavutil_version=%u\n", LIBAVUTIL_VERSION_INT);
     printf("libavcodec=%d\n", LIBAVCODEC_VERSION_MAJOR);
+    printf("libavcodec_version=%u\n", LIBAVCODEC_VERSION_INT);
     printf("libavformat=%d\n", LIBAVFORMAT_VERSION_MAJOR);
+    printf("libavformat_version=%u\n", LIBAVFORMAT_VERSION_INT);
     printf("libavfilter=%d\n", LIBAVFILTER_VERSION_MAJOR);
     printf("libavdevice=%d\n", LIBAVDEVICE_VERSION_MAJOR);
     printf("libswresample=%d\n", LIBSWRESAMPLE_VERSION_MAJOR);

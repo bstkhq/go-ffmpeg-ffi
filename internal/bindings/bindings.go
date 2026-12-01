@@ -187,7 +187,7 @@ func selectCoreLibrariesByName(loader dynamicLoader, failures []string) (coreLib
 	failures = append(failures, fmt.Sprintf("unversioned: %v", err))
 
 	return coreLibraries{}, fmt.Errorf(
-		"%w: no complete FFmpeg 6, 7, 8, or 9 core set found (%s)",
+		"%w: no complete FFmpeg 5.1, 6, 7, 8, or 9 core set found (%s)",
 		ErrLibraryNotFound, strings.Join(failures, "; "),
 	)
 }
@@ -512,6 +512,19 @@ func validateLibraryVersion(layout abi.Layout, name string, version uint32) erro
 			"%w: lib%s %d is incompatible with FFmpeg %d (expected %d)",
 			abi.ErrUnsupported, name, actual, layout.FFmpegMajor, expected,
 		)
+	}
+	// FFmpeg 5.1 and 6.x share SONAME 4, but link different libavutil
+	// families. The 6.0 release starts at 4.10.100; 5.1 starts at 4.7.100.
+	// Checking only the SONAME would admit a second libavutil into the process.
+	if name == "swresample" && actual == 4 {
+		const minimum51 = uint32(4<<16 | 7<<8 | 100)
+		const minimum60 = uint32(4<<16 | 10<<8 | 100)
+		compatible := layout.FFmpegMajor == 5 && version >= minimum51 && version < minimum60 ||
+			layout.FFmpegMajor == 6 && version >= minimum60
+		if !compatible {
+			return fmt.Errorf("%w: libswresample %d.%d.%d is incompatible with FFmpeg %d",
+				abi.ErrUnsupported, actual, version>>8&0xff, version&0xff, layout.FFmpegMajor)
+		}
 	}
 	return nil
 }
