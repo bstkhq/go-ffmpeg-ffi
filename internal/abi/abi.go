@@ -161,12 +161,14 @@ type SubtitleRectLayout struct {
 }
 
 var (
-	ffmpeg6 = makeFFmpeg6Layout()
-	ffmpeg7 = makeFFmpeg7Layout()
-	ffmpeg8 = makeFFmpeg8Layout()
-	ffmpeg9 = makeFFmpeg9Layout()
+	ffmpeg51 = makeFFmpeg51Layout()
+	ffmpeg6  = makeFFmpeg6Layout()
+	ffmpeg7  = makeFFmpeg7Layout()
+	ffmpeg8  = makeFFmpeg8Layout()
+	ffmpeg9  = makeFFmpeg9Layout()
 
 	layouts = map[[3]int]Layout{
+		{57, 59, 59}: ffmpeg51,
 		{58, 60, 60}: ffmpeg6,
 		{59, 61, 61}: ffmpeg7,
 		{60, 62, 62}: ffmpeg8,
@@ -175,7 +177,7 @@ var (
 )
 
 // commonLayout contains offsets verified to be identical in the pinned public
-// headers for the FFmpeg 6.0, 6.1, 7.0, 7.1, 8.0, 8.1, and 9.0 release lines.
+// headers for the FFmpeg 5.1, 6.0, 6.1, 7.0, 7.1, 8.0, 8.1, and 9.0 release lines.
 // Family-specific constructors fill every structure that changed layout.
 func commonLayout() Layout {
 	return Layout{
@@ -211,6 +213,30 @@ func commonLayout() Layout {
 			NumRects: 12, Rects: 16, PTS: 24, Size: 32,
 		},
 	}
+}
+
+func makeFFmpeg51Layout() Layout {
+	// Verified against FFmpeg 5.1.9 public headers. AVStream still contains
+	// legacy fields and has no leading AVClass; AVCodecContext has an extra
+	// deprecated field before framerate. Other accessed offsets match 6.x.
+	layout := makeFFmpeg6Layout()
+	layout.FFmpegMajor = 5
+	layout.AVUtilMajor = 57
+	layout.AVCodecMajor = 59
+	layout.AVFormatMajor = 59
+	layout.SWScaleMajor = 6
+	layout.SWResampleMajor = 4
+	layout.AVFilterMajor = 8
+	layout.AVDeviceMajor = 59
+	layout.CodecContext.FrameRate = 712
+	layout.CodecContext.HWFramesContext = 848
+	layout.CodecContext.HWDeviceContext = 872
+	layout.CodecContext.ChannelLayout = 920
+	layout.Stream = StreamLayout{
+		Index: 0, ID: 4, CodecParameters: 208, TimeBase: 16,
+		Metadata: 64, AverageFrameRate: 72,
+	}
+	return layout
 }
 
 func makeFFmpeg6Layout() Layout {
@@ -378,10 +404,16 @@ func makeFFmpeg9Layout() Layout {
 func Detect(avutilVersion, avcodecVersion, avformatVersion uint32) (Layout, error) {
 	key := [3]int{major(avutilVersion), major(avcodecVersion), major(avformatVersion)}
 	if layout, ok := layouts[key]; ok {
+		// 5.0 shares the library majors but predates AVChannelLayout support.
+		// Check each core library, not just the family, before binding symbols
+		// or accessing ch_layout. The minimum tuple is the 5.1 release.
+		if layout.FFmpegMajor == 5 && (avutilVersion < 57<<16|28<<8|100 || avcodecVersion < 59<<16|37<<8|100 || avformatVersion < 59<<16|27<<8|100) {
+			return Layout{}, fmt.Errorf("%w: FFmpeg 5 requires at least the 5.1 core tuple (57.28.100/59.37.100/59.27.100)", ErrUnsupported)
+		}
 		return layout, nil
 	}
 	return Layout{}, fmt.Errorf(
-		"%w: libavutil %d, libavcodec %d, libavformat %d; supported combinations are FFmpeg 6 (58/60/60), FFmpeg 7 (59/61/61), FFmpeg 8 (60/62/62), and FFmpeg 9 (61/63/63)",
+		"%w: libavutil %d, libavcodec %d, libavformat %d; supported combinations are FFmpeg 5.1 (57/59/59), FFmpeg 6 (58/60/60), FFmpeg 7 (59/61/61), FFmpeg 8 (60/62/62), and FFmpeg 9 (61/63/63)",
 		ErrUnsupported, key[0], key[1], key[2],
 	)
 }
@@ -389,6 +421,8 @@ func Detect(avutilVersion, avcodecVersion, avformatVersion uint32) (Layout, erro
 // ForFFmpegMajor returns the layout for a supported FFmpeg release family.
 func ForFFmpegMajor(ffmpegMajor int) (Layout, bool) {
 	switch ffmpegMajor {
+	case 5:
+		return ffmpeg51, true
 	case 6:
 		return ffmpeg6, true
 	case 7:
@@ -404,7 +438,7 @@ func ForFFmpegMajor(ffmpegMajor int) (Layout, bool) {
 
 // Supported returns supported layouts in loader preference order.
 func Supported() []Layout {
-	return []Layout{ffmpeg9, ffmpeg8, ffmpeg7, ffmpeg6}
+	return []Layout{ffmpeg9, ffmpeg8, ffmpeg7, ffmpeg6, ffmpeg51}
 }
 
 // LibraryMajor returns the shared-library major expected by this FFmpeg ABI.
