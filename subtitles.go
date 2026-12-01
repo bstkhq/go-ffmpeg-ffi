@@ -32,11 +32,12 @@ const (
 
 // Subtitle represents a decoded subtitle.
 type Subtitle struct {
-	// StartTime is when the subtitle should appear.
+	// StartTime is the display start offset relative to PTS.
 	StartTime time.Duration
-	// EndTime is when the subtitle should disappear.
+	// EndTime is the display end offset relative to PTS.
 	EndTime time.Duration
-	// PTS is the presentation timestamp.
+	// PTS is the presentation timestamp in microseconds (AV_TIME_BASE), or
+	// AV_NOPTS_VALUE when neither the codec nor the packet supplies a timestamp.
 	PTS int64
 	// Type indicates the subtitle format.
 	Type SubtitleType
@@ -172,6 +173,7 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 
 	// Parse the decoded subtitle
 	sub := parseSubtitle(d.subtitle)
+	completeSubtitleTiming(sub, packet.PTS(), avcodec.GetPacketDuration(packet.ptr), d.streamInfo.TimeBase)
 
 	// Free subtitle resources
 	avcodec.SubtitleFree(d.subtitle)

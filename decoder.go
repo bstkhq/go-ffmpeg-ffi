@@ -492,33 +492,11 @@ func (d *Decoder) openAudioDecoderLocked() error {
 		return nil // Already opened
 	}
 
-	stream := avformat.GetStream(d.formatCtx, d.audioStreamIdx)
-	codecPar := avformat.GetStreamCodecPar(stream)
-	codecID := avformat.GetCodecParCodecID(codecPar)
-
-	// Find decoder
-	codec := avcodec.FindDecoder(codecID)
-	if codec == nil {
-		return errors.New("ffmpeg: audio decoder not found")
-	}
-
-	// Allocate codec context
-	d.audioCodecCtx = avcodec.AllocContext3(codec)
-	if d.audioCodecCtx == nil {
-		return errors.New("ffmpeg: failed to allocate audio codec context")
-	}
-
-	// Copy codec parameters
-	if err := avcodec.ParametersToContext(d.audioCodecCtx, codecPar); err != nil {
-		avcodec.FreeContext(&d.audioCodecCtx)
+	ctx, err := d.createAudioCodecLocked(d.audioStreamIdx)
+	if err != nil {
 		return err
 	}
-
-	// Open codec
-	if err := avcodec.Open2(d.audioCodecCtx, codec, nil); err != nil {
-		avcodec.FreeContext(&d.audioCodecCtx)
-		return err
-	}
+	d.audioCodecCtx = ctx
 
 	d.audioDecoderOpen = true
 	return nil
