@@ -308,6 +308,13 @@ jobs:
           FFMPEG_SHIM_DIR: ${{ github.workspace }}/shim
           FFMPEG_STRESS: "1"
 
+      - name: Stress audio track selection
+        run: go test -count=1 -timeout=3m -run '^TestAudioTrackSelectionReleasesResourcesAndRetainsVideoCodec$' -v .
+        env:
+          CGO_ENABLED: "0"
+          FFMPEG_SHIM_DIR: ${{ github.workspace }}/shim
+          FFMPEG_STRESS: "1"
+
   # Test with FFmpeg (Windows amd64). Windows ARM64 has no public native
   # GitHub-hosted runner, so it is covered by the compile matrix above.
   test-with-ffmpeg-windows-amd64:

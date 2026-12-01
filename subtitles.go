@@ -4,6 +4,8 @@ package ffmpeg
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"runtime"
 	"sync"
 	"time"
@@ -30,13 +32,21 @@ const (
 	SubtitleTypeASS
 )
 
+// SubtitleEndTimeUntilNext means the subtitle remains visible until a later
+// subtitle replaces or clears it. It is FFmpeg's UINT32_MAX millisecond marker,
+// not a finite display duration. Bitmap subtitles such as PGS can use it.
+const SubtitleEndTimeUntilNext time.Duration = math.MaxUint32 * time.Millisecond
+
 // Subtitle represents a decoded subtitle.
 type Subtitle struct {
-	// StartTime is when the subtitle should appear.
+	// StartTime is the display start offset relative to PTS.
+	// Plain-text subtitles (SubtitleTypeText) use a zero offset.
 	StartTime time.Duration
-	// EndTime is when the subtitle should disappear.
+	// EndTime is the display end offset relative to PTS.
+	// SubtitleEndTimeUntilNext means to wait for a replacement or clear event.
 	EndTime time.Duration
-	// PTS is the presentation timestamp.
+	// PTS is the presentation timestamp in microseconds (AV_TIME_BASE), or
+	// AV_NOPTS_VALUE when neither the codec nor the packet supplies a timestamp.
 	PTS int64
 	// Type indicates the subtitle format.
 	Type SubtitleType
@@ -63,9 +73,10 @@ type SubtitleRect struct {
 type SubtitleDecoder struct {
 	mu sync.Mutex
 
-	codecCtx          avcodec.Context
-	subtitleStreamIdx int
-	streamInfo        *StreamInfo
+	codecCtx            avcodec.Context
+	subtitleStreamIdx   int
+	streamInfo          *StreamInfo
+	packetDurationLimit int64
 
 	// AVSubtitle struct for decoding
 	subtitle unsafe.Pointer
@@ -75,7 +86,7 @@ type SubtitleDecoder struct {
 
 // NewSubtitleDecoder creates a decoder for subtitle streams.
 //
-// The stream should come from Decoder.SubtitleStream().
+// The stream should come from Decoder.SubtitleStream() or Decoder.Streams().
 func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 	if err := bindings.Load(); err != nil {
 		return nil, err
@@ -113,6 +124,14 @@ func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 		return nil, err
 	}
 
+	// Give FFmpeg the packet clock before opening the codec. The native subtitle
+	// decoder derives PTS and missing display durations from this time base.
+	timeBase := fmt.Sprintf("%d/%d", stream.TimeBase.Num, stream.TimeBase.Den)
+	if err := avutil.OptSet(codecCtx, "pkt_timebase", timeBase, 0); err != nil {
+		avcodec.FreeContext(&codecCtx)
+		return nil, fmt.Errorf("ffmpeg: subtitle packet time base: %w", err)
+	}
+
 	// Open decoder
 	if err := avcodec.Open2(codecCtx, decoder, nil); err != nil {
 		avcodec.FreeContext(&codecCtx)
@@ -128,11 +147,27 @@ func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 	}
 	clearSubtitle(subtitle)
 
+	// Native display duration is uint32 milliseconds. Reserve UINT32_MAX for
+	// sticky cues and reject finite packet durations that would round to it or
+	// wrap. Compute ceil((UINT32_MAX - 0.5) * den / (1000 * num)) in ticks.
+	// Positive AVRational fields are int32, so the numerator fits uint64.
+	var packetDurationLimit int64
+	if stream.TimeBase.Num > 0 && stream.TimeBase.Den > 0 {
+		numerator := (2*uint64(math.MaxUint32) - 1) * uint64(stream.TimeBase.Den)
+		denominator := 2000 * uint64(stream.TimeBase.Num)
+		limit := numerator / denominator
+		if numerator%denominator != 0 {
+			limit++
+		}
+		packetDurationLimit = int64(limit)
+	}
+	info := *stream
 	return &SubtitleDecoder{
-		codecCtx:          codecCtx,
-		subtitleStreamIdx: stream.Index,
-		streamInfo:        stream,
-		subtitle:          subtitle,
+		codecCtx:            codecCtx,
+		subtitleStreamIdx:   stream.Index,
+		streamInfo:          &info,
+		packetDurationLimit: packetDurationLimit,
+		subtitle:            subtitle,
 	}, nil
 }
 
@@ -143,6 +178,9 @@ func (d *SubtitleDecoder) StreamInfo() *StreamInfo {
 
 // Decode decodes a subtitle from a packet.
 // Returns (nil, nil) if no subtitle was decoded from this packet.
+// Text or ASS strings larger than 1 MiB return an error rather than truncated text.
+// A finite packet duration that rounds to UINT32_MAX milliseconds or more is
+// rejected: the native field cannot distinguish it from persistence or overflow.
 func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -158,8 +196,13 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 		return nil, nil
 	}
 
+	if d.packetDurationLimit > 0 && avcodec.GetPacketDuration(packet.ptr) >= d.packetDurationLimit {
+		return nil, errors.New("ffmpeg: finite subtitle duration exceeds native display range")
+	}
+
 	// Clear the subtitle struct
 	clearSubtitle(d.subtitle)
+	defer avcodec.SubtitleFree(d.subtitle)
 
 	// Decode subtitle using avcodec_decode_subtitle2
 	gotSub, err := avcodec.DecodeSubtitle2(d.codecCtx, d.subtitle, packet.ptr)
@@ -170,13 +213,7 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 		return nil, nil
 	}
 
-	// Parse the decoded subtitle
-	sub := parseSubtitle(d.subtitle)
-
-	// Free subtitle resources
-	avcodec.SubtitleFree(d.subtitle)
-
-	return sub, nil
+	return parseSubtitle(d.subtitle)
 }
 
 // Close releases all resources.
@@ -216,7 +253,7 @@ func clearSubtitle(sub unsafe.Pointer) {
 }
 
 // parseSubtitle extracts data from AVSubtitle into our Subtitle type.
-func parseSubtitle(sub unsafe.Pointer) *Subtitle {
+func parseSubtitle(sub unsafe.Pointer) (*Subtitle, error) {
 	subtitleLayout := bindings.ABI().Subtitle
 	rectLayout := bindings.ABI().SubtitleRect
 	startTime := *(*uint32)(unsafe.Pointer(uintptr(sub) + subtitleLayout.StartDisplayTime))
@@ -231,13 +268,13 @@ func parseSubtitle(sub unsafe.Pointer) *Subtitle {
 	}
 
 	if numRects == 0 {
-		return result
+		return result, nil
 	}
 
 	// Get rectangles
 	rectsPtr := *(*unsafe.Pointer)(unsafe.Pointer(uintptr(sub) + subtitleLayout.Rects))
 	if rectsPtr == nil {
-		return result
+		return result, nil
 	}
 
 	rectsArray := (*[1024]unsafe.Pointer)(rectsPtr)
@@ -254,13 +291,21 @@ func parseSubtitle(sub unsafe.Pointer) *Subtitle {
 			result.Type = SubtitleTypeText
 			textPtr := *(*unsafe.Pointer)(unsafe.Pointer(uintptr(rectPtr) + rectLayout.Text))
 			if textPtr != nil {
-				result.Text = cstr.String(textPtr, 4096)
+				text, err := subtitleText(textPtr)
+				if err != nil {
+					return nil, err
+				}
+				result.Text = text
 			}
 		case subtitleTypeASS:
 			result.Type = SubtitleTypeASS
 			assPtr := *(*unsafe.Pointer)(unsafe.Pointer(uintptr(rectPtr) + rectLayout.ASS))
 			if assPtr != nil {
-				result.Text = cstr.String(assPtr, 4096)
+				text, err := subtitleText(assPtr)
+				if err != nil {
+					return nil, err
+				}
+				result.Text = text
 			}
 		case subtitleTypeBitmap:
 			result.Type = SubtitleTypeBitmap
@@ -305,7 +350,17 @@ func parseSubtitle(sub unsafe.Pointer) *Subtitle {
 		}
 	}
 
-	return result
+	return result, nil
+}
+
+const maxSubtitleTextBytes = 1 << 20
+
+func subtitleText(ptr unsafe.Pointer) (string, error) {
+	text := cstr.String(ptr, maxSubtitleTextBytes+1)
+	if len(text) > maxSubtitleTextBytes {
+		return "", errors.New("ffmpeg: subtitle text exceeds 1 MiB")
+	}
+	return text, nil
 }
 
 // HasSubtitle returns true if the decoder has a subtitle stream.
