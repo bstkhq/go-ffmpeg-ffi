@@ -40,15 +40,15 @@ document presents inherited claims as go-ffmpeg-ffi guarantees.
   ABI family.
 - Inventory every direct FFmpeg structure access and move verified layouts into
   `internal/abi`; no private magic offsets remain.
-- Generate or verify layouts for FFmpeg 6, 7, 8, and 9 against matching headers.
-- Establish a pinned Linux amd64 gate for the latest patch of the 6.0, 6.1,
+- Generate or verify layouts for FFmpeg 5.1, 6, 7, 8, and 9 against matching headers.
+- Establish a pinned Linux amd64 gate for the pinned patch of the 5.1, 6.0, 6.1,
   7.0, 7.1, 8.0, 8.1, and 9.0 release lines.
 - Version the C shim by operating system, architecture, shim API, and FFmpeg
   family; add a startup handshake and reject mismatches.
 - Reject mixed families, FFmpeg 4, future development majors, and unknown layouts with a
   diagnostic error before unsafe field access.
-- Decide whether FFmpeg 5.1 earns a narrowly scoped Debian 12 legacy tier, a CI
-  job, and a sunset date. Otherwise remove it from the matrix.
+- Qualify FFmpeg 5.1 as a required family, including native Linux arm64 CI.
+  Reject 5.0 despite its shared core library majors.
 
 Complete when every target family initializes through the same loader and all
 unsupported combinations fail closed.
@@ -88,7 +88,7 @@ suite, using the latest patched release pinned for each line:
 
 | Line | Initial pin | Required |
 | --- | --- | --- |
-| 5.1 | `5.1.10` | Only if the legacy tier is accepted. |
+| 5.1 | `5.1.9` | Yes; Linux amd64 and arm64. |
 | 6.0 | `6.0.1` | Yes. |
 | 6.1 | `6.1.6` | Yes. |
 | 7.0 | `7.0.3` | Yes. |
@@ -97,7 +97,7 @@ suite, using the latest patched release pinned for each line:
 | 8.1 | `8.1.2` | Yes. |
 | 9.0 | `9.0.1` | Yes. |
 
-These pins were checked on 2026-08-13 against the
+The 6–9 pins were checked on 2026-08-13; 5.1.9 was added on 2026-12-01 from the
 [official FFmpeg release index](https://ffmpeg.org/releases/).
 
 Testing every release line catches header and build differences without running

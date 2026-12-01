@@ -4,6 +4,6 @@
 
 #include <stdint.h>
 
-#define FFSHIM_CONTRACT_ID UINT64_C(0x9688e09d7b97f278)
+#define FFSHIM_CONTRACT_ID UINT64_C(0xe757ee4f0211cfaa)
 
 #endif

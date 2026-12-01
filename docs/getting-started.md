@@ -7,7 +7,7 @@ library family for its operating system and architecture.
 ## Requirements
 
 - Go 1.22.2 or newer.
-- FFmpeg 6.x, 7.x, 8.x, or 9.x shared libraries from one coherent build.
+- FFmpeg 5.1, 6.x, 7.x, 8.x, or 9.x shared libraries from one coherent build.
 - A 64-bit target covered by the [support matrix](support.md).
 - Android NDK or Xcode and `CGO_ENABLED=1` for mobile builds.
 
@@ -45,7 +45,7 @@ Configure the library location before `ffmpeg.Init()` or any high-level API call
 | iOS | Embed and sign FFmpeg frameworks, or link complete FFmpeg archives into the final process image. |
 
 Do not mix libraries from different FFmpeg builds in one search directory. The
-loader validates the core and optional library-major tuple and rejects unknown
+loader validates the core and optional library versions and rejects unknown
 or mixed families before accessing version-specific structures.
 
 The optional C shim provides operations that cannot be expressed safely through

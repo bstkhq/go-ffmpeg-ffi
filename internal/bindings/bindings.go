@@ -40,15 +40,17 @@ type coreLibraries struct {
 }
 
 type dynamicLoader struct {
-	open    func(string) (uintptr, error)
-	close   func(uintptr) error
-	version func(uintptr, string) (func() uint32, error)
+	open              func(string) (uintptr, error)
+	close             func(uintptr) error
+	version           func(uintptr, string) (func() uint32, error)
+	dependencyVersion func(uintptr) (func() uint32, error)
 }
 
 var systemLoader = dynamicLoader{
-	open:    tryOpen,
-	close:   dynlib.Close,
-	version: registerVersionFunction,
+	open:              tryOpen,
+	close:             dynlib.Close,
+	version:           registerVersionFunction,
+	dependencyVersion: nativeSWResampleVersion,
 }
 
 // Library handles and selected runtime state.
@@ -159,6 +161,9 @@ func selectCoreLibrariesFromSearchPaths(loader dynamicLoader, paths []string) (c
 			if err == nil {
 				return core, nil
 			}
+			if errors.Is(err, abi.ErrUnsupported) {
+				return coreLibraries{}, err
+			}
 		}
 		failures = append(failures, fmt.Sprintf("no complete supported FFmpeg family in %s", path))
 	}
@@ -171,6 +176,9 @@ func selectCoreLibrariesByName(loader dynamicLoader, failures []string) (coreLib
 		core, err := openCoreFamily(loader, layout, false)
 		if err == nil {
 			return core, nil
+		}
+		if errors.Is(err, abi.ErrUnsupported) {
+			return coreLibraries{}, err
 		}
 		failures = append(failures, fmt.Sprintf("FFmpeg %d: %v", layout.FFmpegMajor, err))
 	}
@@ -187,7 +195,7 @@ func selectCoreLibrariesByName(loader dynamicLoader, failures []string) (coreLib
 	failures = append(failures, fmt.Sprintf("unversioned: %v", err))
 
 	return coreLibraries{}, fmt.Errorf(
-		"%w: no complete FFmpeg 6, 7, 8, or 9 core set found (%s)",
+		"%w: no complete FFmpeg 5.1, 6, 7, 8, or 9 core set found (%s)",
 		ErrLibraryNotFound, strings.Join(failures, "; "),
 	)
 }
@@ -262,13 +270,50 @@ func openCoreFamilyWith(loader dynamicLoader, wanted abi.Layout, unversioned boo
 	}
 	if !unversioned && core.layout.FFmpegMajor != wanted.FFmpegMajor {
 		err = fmt.Errorf(
-			"%w: FFmpeg %d library names resolved to FFmpeg %d",
-			abi.ErrUnsupported, wanted.FFmpegMajor, core.layout.FFmpegMajor,
+			"FFmpeg %d library names resolved to supported FFmpeg %d; continue probing",
+			wanted.FFmpegMajor, core.layout.FFmpegMajor,
 		)
+		return coreLibraries{}, err
+	}
+	err = validateCoreDependencies(loader, core)
+	if err != nil {
 		return coreLibraries{}, err
 	}
 
 	return core, nil
+}
+
+func validateCoreDependencies(loader dynamicLoader, core coreLibraries) error {
+	if core.layout.FFmpegMajor != 5 && core.layout.FFmpegMajor != 6 {
+		return nil
+	}
+	// dlsym on a library handle also searches that library's dependencies.
+	// Inspect the dependency actually resolved by the native linker, rather
+	// than a separately opened optional library that might be a different copy.
+	// Minimal codec builds need not depend on swresample at all.
+	for _, library := range []loadedLibrary{core.avcodec, core.avformat} {
+		if loader.dependencyVersion != nil {
+			versionFn, err := loader.dependencyVersion(library.handle)
+			if err != nil {
+				return fmt.Errorf("%w: inspecting native dependency of %s: %v", abi.ErrUnsupported, library.path, err)
+			}
+			if versionFn == nil {
+				continue
+			}
+			if err := validateLibraryVersion(core.layout, "swresample", versionFn()); err != nil {
+				return fmt.Errorf("native dependency of %s: %w", library.path, err)
+			}
+			continue
+		}
+		versionFn, err := loader.version(library.handle, "swresample_version")
+		if err != nil {
+			continue
+		}
+		if err := validateLibraryVersion(core.layout, "swresample", versionFn()); err != nil {
+			return fmt.Errorf("native dependency of %s: %w", library.path, err)
+		}
+	}
+	return nil
 }
 
 func openExactLibrary(loader dynamicLoader, path string) (loadedLibrary, error) {
@@ -512,6 +557,19 @@ func validateLibraryVersion(layout abi.Layout, name string, version uint32) erro
 			"%w: lib%s %d is incompatible with FFmpeg %d (expected %d)",
 			abi.ErrUnsupported, name, actual, layout.FFmpegMajor, expected,
 		)
+	}
+	// FFmpeg 5.1 and 6.x share SONAME 4, but link different libavutil
+	// families. The 6.0 release starts at 4.10.100; 5.1 starts at 4.7.100.
+	// Checking only the SONAME would admit a second libavutil into the process.
+	if name == "swresample" && actual == 4 {
+		const minimum51 = uint32(4<<16 | 7<<8 | 100)
+		const minimum60 = uint32(4<<16 | 10<<8 | 100)
+		compatible := layout.FFmpegMajor == 5 && version >= minimum51 && version < minimum60 ||
+			layout.FFmpegMajor == 6 && version >= minimum60
+		if !compatible {
+			return fmt.Errorf("%w: libswresample %d.%d.%d is incompatible with FFmpeg %d",
+				abi.ErrUnsupported, actual, version>>8&0xff, version&0xff, layout.FFmpegMajor)
+		}
 	}
 	return nil
 }

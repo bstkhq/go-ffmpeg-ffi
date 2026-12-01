@@ -3,7 +3,7 @@
 ## Status
 
 This document defines the current architecture for the go-ffmpeg-ffi hard fork.
-FFmpeg 6-9 ABI selection, codec send/receive state machines, frame ownership,
+FFmpeg 5.1-9 ABI selection, codec send/receive state machines, frame ownership,
 callback containment, cancellable decoder I/O, and the Linux, macOS, Windows,
 Android, and iOS loader boundaries are implemented. The public API continues to
 evolve and is not compatible with the original ffgo API.
@@ -12,7 +12,7 @@ evolve and is not compatible with the original ffgo API.
 
 - Provide a safe Go API over FFmpeg through PureGo. Desktop consumers remain
   CGO-free; mobile consumers use the CGO runtime required by PureGo.
-- Officially support FFmpeg 6, 7, 8, and 9.
+- Officially support FFmpeg 5.1, 6, 7, 8, and 9.
 - Fail closed when a library set or structure layout is unsupported or mixed.
 - Keep native artifacts small, auditable, versioned, and optional where
   practical.
@@ -35,22 +35,25 @@ The supported ABI matrix is:
 
 | FFmpeg | Core library majors (`avutil/avcodec/avformat`) | Policy |
 | --- | --- | --- |
-| 5.1 | `57/59/59` | Legacy candidate only for a supported system with no practical newer package, initially Debian 12. No new features. |
+| 5.1 | `57/59/59` | Official support target, including Debian 12/Bombastik; pinned to 5.1.9. |
 | 6.x | `58/60/60` | Official support target. |
 | 7.x | `59/61/61` | Official support target. |
 | 8.x | `60/62/62` | Official support target. |
 | 9.x | `61/63/63` | Official support target, initially pinned to 9.0.1. |
 | 10/master | future majors | Unsupported until an official release is available and qualified. |
-| 4.x and older | older majors | Unsupported. |
+| 5.0, 4.x and older | older interfaces | Unsupported; 5.0 predates the required AVChannelLayout interface. |
 
 FFmpeg names are convenient labels, but runtime compatibility is decided from
-the complete tuple of loaded library majors. Optional libraries such as
+the complete tuple of loaded library versions. FFmpeg 5 additionally requires
+at least `57.28.100/59.37.100/59.27.100`, distinguishing 5.1 from 5.0 before
+binding symbols or accessing structures. Optional libraries such as
 `swscale`, `swresample`, `avfilter`, and `avdevice` must also match the selected
 family.
 
-Legacy FFmpeg 5 support is justified only while a relevant supported operating
-system requires it. It must have a pinned CI job and an explicit sunset date;
-otherwise it is removed rather than silently left untested.
+FFmpeg 5.1 has the same feature and test contract as the other supported
+families: pinned source, header-layout verification, shim, complete suite,
+race detection and decoder lifecycle stress. Its Debian 12 deployment
+use also requires native Linux arm64 CI; this does not qualify a physical Pi4.
 
 ## Desktop platform boundary
 

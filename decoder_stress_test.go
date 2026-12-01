@@ -75,6 +75,7 @@ func runDecoderLifecycleTest(t *testing.T, iterations int, assertMemory bool, op
 	}
 	baselineHandles := handles.Count()
 	baselineFDs := openFileDescriptors()
+	baselineGoroutines := runtime.NumGoroutine()
 	baselineRSS := int64(-1)
 	var baselineMemory runtime.MemStats
 	if assertMemory {
@@ -133,7 +134,11 @@ func runDecoderLifecycleTest(t *testing.T, iterations int, assertMemory bool, op
 		t.Fatalf("Go heap grew from %d to %d bytes", baselineMemory.HeapAlloc, finalMemory.HeapAlloc)
 	}
 	if assertMemory {
-		if finalRSS := residentMemoryBytes(); baselineRSS >= 0 && finalRSS > baselineRSS+(64<<20) {
+		finalRSS := residentMemoryBytes()
+		t.Logf("iterations=%d RSS=%d->%d heap=%d->%d handles=%d->%d FDs=%d->%d goroutines=%d->%d",
+			iterations, baselineRSS, finalRSS, baselineMemory.HeapAlloc, finalMemory.HeapAlloc,
+			baselineHandles, handles.Count(), baselineFDs, openFileDescriptors(), baselineGoroutines, runtime.NumGoroutine())
+		if baselineRSS >= 0 && finalRSS > baselineRSS+(64<<20) {
 			t.Fatalf("resident memory grew from %d to %d bytes", baselineRSS, finalRSS)
 		}
 	}
