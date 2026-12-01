@@ -3,6 +3,8 @@
 package ffmpeg
 
 import (
+	"errors"
+	"io"
 	"os"
 	"strconv"
 	"testing"
@@ -34,6 +36,9 @@ func BenchmarkDecoderReadFrame(b *testing.B) {
 		video, audio := 0, 0
 		for {
 			frame, readErr := decoder.ReadFrame()
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
 			if readErr != nil {
 				_ = decoder.Close()
 				b.Fatal(readErr)
