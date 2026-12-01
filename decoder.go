@@ -301,8 +301,10 @@ func (d *Decoder) getStreamInfo(streamIdx int) (*StreamInfo, error) {
 	return info, nil
 }
 
-// readStreamInfo creates an owned snapshot directly from the container, without
-// trusting or sharing the caller-visible cached descriptions.
+// readStreamInfo reads the description of a stream directly from the
+// container, without using streamInfoCache. Each result has its own copy of
+// the codec parameters. It returns nil if the stream or its codec parameters
+// are missing.
 func (d *Decoder) readStreamInfo(streamIdx int) (*StreamInfo, error) {
 	stream := avformat.GetStream(d.formatCtx, streamIdx)
 	if stream == nil {

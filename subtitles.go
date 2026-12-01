@@ -4,6 +4,8 @@ package ffmpeg
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"runtime"
 	"sync"
 	"time"
@@ -30,11 +32,18 @@ const (
 	SubtitleTypeASS
 )
 
+// SubtitleEndTimeUntilNext means the subtitle remains visible until a later
+// subtitle replaces or clears it. It is FFmpeg's UINT32_MAX millisecond marker,
+// not a finite display duration. Bitmap subtitles such as PGS can use it.
+const SubtitleEndTimeUntilNext time.Duration = math.MaxUint32 * time.Millisecond
+
 // Subtitle represents a decoded subtitle.
 type Subtitle struct {
 	// StartTime is the display start offset relative to PTS.
+	// Plain-text subtitles (SubtitleTypeText) use a zero offset.
 	StartTime time.Duration
 	// EndTime is the display end offset relative to PTS.
+	// SubtitleEndTimeUntilNext means to wait for a replacement or clear event.
 	EndTime time.Duration
 	// PTS is the presentation timestamp in microseconds (AV_TIME_BASE), or
 	// AV_NOPTS_VALUE when neither the codec nor the packet supplies a timestamp.
@@ -67,7 +76,6 @@ type SubtitleDecoder struct {
 	codecCtx          avcodec.Context
 	subtitleStreamIdx int
 	streamInfo        *StreamInfo
-	timeBase          Rational
 
 	// AVSubtitle struct for decoding
 	subtitle unsafe.Pointer
@@ -115,6 +123,14 @@ func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 		return nil, err
 	}
 
+	// Give FFmpeg the packet clock before opening the codec. The native subtitle
+	// decoder derives PTS and missing display durations from this time base.
+	timeBase := fmt.Sprintf("%d/%d", stream.TimeBase.Num, stream.TimeBase.Den)
+	if err := avutil.OptSet(codecCtx, "pkt_timebase", timeBase, 0); err != nil {
+		avcodec.FreeContext(&codecCtx)
+		return nil, fmt.Errorf("ffmpeg: subtitle packet time base: %w", err)
+	}
+
 	// Open decoder
 	if err := avcodec.Open2(codecCtx, decoder, nil); err != nil {
 		avcodec.FreeContext(&codecCtx)
@@ -135,7 +151,6 @@ func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 		codecCtx:          codecCtx,
 		subtitleStreamIdx: stream.Index,
 		streamInfo:        &info,
-		timeBase:          stream.TimeBase,
 		subtitle:          subtitle,
 	}, nil
 }
@@ -176,14 +191,7 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 		return nil, nil
 	}
 
-	// Parse the decoded subtitle
-	sub, err := parseSubtitle(d.subtitle)
-	if err != nil {
-		return nil, err
-	}
-	completeSubtitleTiming(sub, packet.PTS(), avcodec.GetPacketDuration(packet.ptr), d.timeBase)
-
-	return sub, nil
+	return parseSubtitle(d.subtitle)
 }
 
 // Close releases all resources.

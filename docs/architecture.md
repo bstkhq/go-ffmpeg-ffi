@@ -366,11 +366,15 @@ A subtitle track can be chosen from `Streams` and passed to
 interleave `ReadPacket` with `ReadFrame` on the same demuxer if subtitles must be
 retained. A separate demuxer may collect selected text cues without decoding
 video or audio. `Subtitle.PTS` is in microseconds; start/end offsets are relative
-to it. For codecs such as `mov_text` that omit display timing, the decoder uses
-the packet's timestamp and duration, rescaled from the track's time base.
-Unknown or unrepresentable timestamps remain unknown rather than wrapping.
-The subtitle decoder snapshots the time base at construction; later edits to
-caller-visible descriptions cannot change its clock. Each decoded text or ASS
+to it. `NewSubtitleDecoder` sets the codec's `pkt_timebase` before opening it.
+FFmpeg then derives the subtitle PTS in microseconds and missing display
+durations in milliseconds from the packet. Codec-provided display timing is
+preserved. An unknown packet timestamp remains `AV_NOPTS_VALUE`.
+`SubtitleEndTimeUntilNext` is the native `UINT32_MAX` millisecond marker: keep
+that subtitle visible until a replacement or clear event, rather than treating
+the marker as a finite duration. Plain-text start offsets are zero.
+The codec captures the time base at construction; later edits to caller-visible
+descriptions cannot change its clock. Each decoded text or ASS
 string is preserved up to 1 MiB; larger strings fail explicitly instead of
 silently truncating. The current single-text representation does not combine
 multiple text rectangles: later non-nil text or ASS strings replace earlier ones
