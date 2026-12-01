@@ -93,7 +93,7 @@ jobs:
   # device and both simulator architectures, then bind a downstream
   # Ebitengine fixture into the same XCFramework shape consumed by Xcode apps.
   ios-compile:
-    runs-on: macos-14
+    runs-on: macos-15
     name: Compile (iOS 13, device + simulator)
     timeout-minutes: 45
     steps:
