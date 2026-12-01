@@ -9,6 +9,7 @@ import (
 
 	"github.com/bstkhq/go-ffmpeg-ffi/avcodec"
 	"github.com/bstkhq/go-ffmpeg-ffi/avformat"
+	"github.com/bstkhq/go-ffmpeg-ffi/avutil"
 )
 
 // Streams returns independent descriptions of all container streams, including
@@ -35,6 +36,36 @@ func (d *Decoder) Streams() ([]StreamInfo, error) {
 		}
 	}
 	return streams, nil
+}
+
+// BestStream returns FFmpeg's preferred absolute stream index for mediaType
+// in the open input, or -1 with no error when no matching stream exists.
+// This query inspects existing stream metadata: it does not read or seek the
+// input, open a codec, or change the selected streams. It searches the entire
+// input, independently of DecoderOptions.Streams and ProgramID.
+func (d *Decoder) BestStream(mediaType MediaType) (int, error) {
+	if d == nil {
+		return -1, ErrDecoderNotOpened
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return -1, errDecoderClosed
+	}
+	if d.formatCtx == nil {
+		return -1, ErrDecoderNotOpened
+	}
+	if mediaType < MediaTypeVideo || mediaType > MediaTypeAttachment {
+		return -1, NewError(AVERROR_EINVAL, "av_find_best_stream")
+	}
+	index := avformat.FindBestStream(d.formatCtx, mediaType, -1, -1, nil, 0)
+	if index == avutil.AVERROR_STREAM_NOT_FOUND {
+		return -1, nil
+	}
+	if index < 0 {
+		return -1, NewError(index, "av_find_best_stream")
+	}
+	return int(index), nil
 }
 
 // SelectAudioStream selects an absolute container stream index and seeks to a
