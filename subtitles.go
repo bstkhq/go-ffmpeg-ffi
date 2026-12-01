@@ -67,6 +67,7 @@ type SubtitleDecoder struct {
 	codecCtx          avcodec.Context
 	subtitleStreamIdx int
 	streamInfo        *StreamInfo
+	timeBase          Rational
 
 	// AVSubtitle struct for decoding
 	subtitle unsafe.Pointer
@@ -76,7 +77,7 @@ type SubtitleDecoder struct {
 
 // NewSubtitleDecoder creates a decoder for subtitle streams.
 //
-// The stream should come from Decoder.SubtitleStream().
+// The stream should come from Decoder.SubtitleStream() or Decoder.Streams().
 func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 	if err := bindings.Load(); err != nil {
 		return nil, err
@@ -129,10 +130,12 @@ func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 	}
 	clearSubtitle(subtitle)
 
+	info := *stream
 	return &SubtitleDecoder{
 		codecCtx:          codecCtx,
 		subtitleStreamIdx: stream.Index,
-		streamInfo:        stream,
+		streamInfo:        &info,
+		timeBase:          stream.TimeBase,
 		subtitle:          subtitle,
 	}, nil
 }
@@ -144,6 +147,7 @@ func (d *SubtitleDecoder) StreamInfo() *StreamInfo {
 
 // Decode decodes a subtitle from a packet.
 // Returns (nil, nil) if no subtitle was decoded from this packet.
+// Text events larger than 1 MiB return an error rather than truncated text.
 func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -161,6 +165,7 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 
 	// Clear the subtitle struct
 	clearSubtitle(d.subtitle)
+	defer avcodec.SubtitleFree(d.subtitle)
 
 	// Decode subtitle using avcodec_decode_subtitle2
 	gotSub, err := avcodec.DecodeSubtitle2(d.codecCtx, d.subtitle, packet.ptr)
@@ -172,11 +177,11 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 	}
 
 	// Parse the decoded subtitle
-	sub := parseSubtitle(d.subtitle)
-	completeSubtitleTiming(sub, packet.PTS(), avcodec.GetPacketDuration(packet.ptr), d.streamInfo.TimeBase)
-
-	// Free subtitle resources
-	avcodec.SubtitleFree(d.subtitle)
+	sub, err := parseSubtitle(d.subtitle)
+	if err != nil {
+		return nil, err
+	}
+	completeSubtitleTiming(sub, packet.PTS(), avcodec.GetPacketDuration(packet.ptr), d.timeBase)
 
 	return sub, nil
 }
@@ -218,7 +223,7 @@ func clearSubtitle(sub unsafe.Pointer) {
 }
 
 // parseSubtitle extracts data from AVSubtitle into our Subtitle type.
-func parseSubtitle(sub unsafe.Pointer) *Subtitle {
+func parseSubtitle(sub unsafe.Pointer) (*Subtitle, error) {
 	subtitleLayout := bindings.ABI().Subtitle
 	rectLayout := bindings.ABI().SubtitleRect
 	startTime := *(*uint32)(unsafe.Pointer(uintptr(sub) + subtitleLayout.StartDisplayTime))
@@ -233,13 +238,13 @@ func parseSubtitle(sub unsafe.Pointer) *Subtitle {
 	}
 
 	if numRects == 0 {
-		return result
+		return result, nil
 	}
 
 	// Get rectangles
 	rectsPtr := *(*unsafe.Pointer)(unsafe.Pointer(uintptr(sub) + subtitleLayout.Rects))
 	if rectsPtr == nil {
-		return result
+		return result, nil
 	}
 
 	rectsArray := (*[1024]unsafe.Pointer)(rectsPtr)
@@ -256,13 +261,21 @@ func parseSubtitle(sub unsafe.Pointer) *Subtitle {
 			result.Type = SubtitleTypeText
 			textPtr := *(*unsafe.Pointer)(unsafe.Pointer(uintptr(rectPtr) + rectLayout.Text))
 			if textPtr != nil {
-				result.Text = cstr.String(textPtr, 4096)
+				text, err := subtitleText(textPtr)
+				if err != nil {
+					return nil, err
+				}
+				result.Text = text
 			}
 		case subtitleTypeASS:
 			result.Type = SubtitleTypeASS
 			assPtr := *(*unsafe.Pointer)(unsafe.Pointer(uintptr(rectPtr) + rectLayout.ASS))
 			if assPtr != nil {
-				result.Text = cstr.String(assPtr, 4096)
+				text, err := subtitleText(assPtr)
+				if err != nil {
+					return nil, err
+				}
+				result.Text = text
 			}
 		case subtitleTypeBitmap:
 			result.Type = SubtitleTypeBitmap
@@ -307,7 +320,17 @@ func parseSubtitle(sub unsafe.Pointer) *Subtitle {
 		}
 	}
 
-	return result
+	return result, nil
+}
+
+const maxSubtitleTextBytes = 1 << 20
+
+func subtitleText(ptr unsafe.Pointer) (string, error) {
+	text := cstr.String(ptr, maxSubtitleTextBytes+1)
+	if len(text) > maxSubtitleTextBytes {
+		return "", errors.New("ffmpeg: subtitle text exceeds 1 MiB")
+	}
+	return text, nil
 }
 
 // HasSubtitle returns true if the decoder has a subtitle stream.

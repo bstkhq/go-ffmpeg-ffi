@@ -26,7 +26,7 @@ func (d *Decoder) Streams() ([]StreamInfo, error) {
 	}
 	streams := make([]StreamInfo, 0, avformat.GetNbStreams(d.formatCtx))
 	for i := 0; i < avformat.GetNbStreams(d.formatCtx); i++ {
-		info, err := d.getStreamInfo(i)
+		info, err := d.readStreamInfo(i)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +89,7 @@ func (d *Decoder) prepareAudioSelectionLocked(index int) (*StreamInfo, avcodec.C
 	if index == -1 {
 		return nil, nil, nil
 	}
-	info, err := d.getStreamInfo(index)
+	info, err := d.readStreamInfo(index)
 	if err != nil {
 		return nil, nil, err
 	}

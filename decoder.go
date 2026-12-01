@@ -290,6 +290,20 @@ func (d *Decoder) getStreamInfo(streamIdx int) (*StreamInfo, error) {
 	if info, ok := d.streamInfoCache[streamIdx]; ok {
 		return info, nil
 	}
+	info, err := d.readStreamInfo(streamIdx)
+	if err != nil || info == nil {
+		return info, err
+	}
+	if d.streamInfoCache == nil {
+		d.streamInfoCache = make(map[int]*StreamInfo)
+	}
+	d.streamInfoCache[streamIdx] = info
+	return info, nil
+}
+
+// readStreamInfo creates an owned snapshot directly from the container, without
+// trusting or sharing the caller-visible cached descriptions.
+func (d *Decoder) readStreamInfo(streamIdx int) (*StreamInfo, error) {
 	stream := avformat.GetStream(d.formatCtx, streamIdx)
 	if stream == nil {
 		return nil, nil
@@ -338,10 +352,6 @@ func (d *Decoder) getStreamInfo(streamIdx int) (*StreamInfo, error) {
 		info.Channels = int(avformat.GetCodecParChannels(codecPar))
 	}
 
-	if d.streamInfoCache == nil {
-		d.streamInfoCache = make(map[int]*StreamInfo)
-	}
-	d.streamInfoCache[streamIdx] = info
 	return info, nil
 }
 

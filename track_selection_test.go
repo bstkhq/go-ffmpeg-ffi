@@ -13,10 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/bstkhq/go-ffmpeg-ffi/avformat"
 	"github.com/bstkhq/go-ffmpeg-ffi/internal/handles"
 )
 
@@ -33,6 +36,9 @@ func multilingualFixture(t *testing.T) string {
 	for _, locale := range []string{"spa", "eng", "cat"} {
 		path := filepath.Join(dir, locale+".srt")
 		content := "1\n00:00:00,250 --> 00:00:01,250\n" + locale + ": àéíóú\nsecond line\n"
+		if locale == "cat" {
+			content += strings.Repeat("語", 1600) + "END_MARKER\n"
+		}
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -92,10 +98,14 @@ func TestStreamsEnumeratesEveryLanguageAndRetainsSubtitleParameters(t *testing.T
 	runtime.GC()
 	// Each unselected subtitle description owns its codec parameters, even after Close.
 	for i, locale := range []string{"spa", "eng", "cat"} {
-		sub, err := NewSubtitleDecoder(&streams[4+i])
+		info := streams[4+i]
+		sub, err := NewSubtitleDecoder(&info)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Reusing caller storage must not alter an already-open decoder's clock.
+		info = streams[2]
+		sub.StreamInfo().TimeBase = info.TimeBase
 		reader := openTrackFixture(t, path)
 		found := false
 		for {
@@ -114,6 +124,10 @@ func TestStreamsEnumeratesEveryLanguageAndRetainsSubtitleParameters(t *testing.T
 				t.Fatal(err)
 			}
 			if decoded != nil && strings.Contains(decoded.Text, locale+": àéíóú") {
+				if !utf8.ValidString(decoded.Text) || !strings.Contains(decoded.Text, "second line") ||
+					(locale == "cat" && (strings.Count(decoded.Text, "語") != 1600 || !strings.HasSuffix(decoded.Text, "END_MARKER"))) {
+					t.Fatalf("subtitle text was truncated for %s: %d bytes", locale, len(decoded.Text))
+				}
 				if decoded.PTS != 250000 || decoded.StartTime != 0 || decoded.EndTime != time.Second {
 					t.Fatalf("subtitle times for %s: PTS=%d start=%s end=%s", locale, decoded.PTS, decoded.StartTime, decoded.EndTime)
 				}
@@ -144,7 +158,7 @@ func verifySelectedTrack(t *testing.T, d *Decoder, index int, position time.Dura
 	video, audio := 0, 0
 	var samples []float32
 	rate := 0
-	var lastVideo time.Duration
+	var lastVideo, audioEnd time.Duration
 	firstVideo := time.Duration(-1)
 	for reads := 0; ; reads++ {
 		if reads > 400 {
@@ -182,7 +196,9 @@ func verifySelectedTrack(t *testing.T, d *Decoder, index int, position time.Dura
 			t.Fatalf("unexpected AAC sample format %v", f.SampleFormat())
 		}
 		// Use a continuous interval away from AAC priming/padding.
-		pts := time.Duration(float64(f.PTS()) / float64(rate) * float64(time.Second))
+		tb := d.AudioStream().TimeBase
+		pts := time.Duration(float64(f.PTS()) * float64(tb.Num) / float64(tb.Den) * float64(time.Second))
+		audioEnd = pts + time.Duration(f.NumSamples())*time.Second/time.Duration(rate)
 		if pts >= time.Second && pts < 1500*time.Millisecond {
 			data := f.Data(0)
 			for j := 0; j+4 <= len(data); j += 4 {
@@ -197,6 +213,9 @@ func verifySelectedTrack(t *testing.T, d *Decoder, index int, position time.Dura
 		t.Fatalf("video tail lost: %d frames, last %s", video, lastVideo)
 	}
 	if index >= 0 {
+		if audioEnd < 1990*time.Millisecond || audioEnd > 2050*time.Millisecond {
+			t.Fatalf("selected audio tail missing or on wrong timeline: %s", audioEnd)
+		}
 		if audio == 0 || len(samples) < rate/4 {
 			t.Fatal("audio missing or truncated")
 		}
@@ -211,6 +230,56 @@ func verifySelectedTrack(t *testing.T, d *Decoder, index int, position time.Dura
 			t.Fatalf("decoded %.2f Hz, want track %d (%d Hz)", hz, index, index*440)
 		}
 	}
+}
+
+func TestAudioTrackSelectionIgnoresCallerMetadata(t *testing.T) {
+	d := openTrackFixture(t, multilingualFixture(t))
+	selected := d.AudioStream().Index
+	d.VideoStream().Type = MediaTypeAudio
+	if err := d.SelectAudioStream(0, 0); err == nil {
+		t.Fatal("accepted video as audio after caller changed cached metadata")
+	}
+	if d.AudioStream().Index != selected {
+		t.Fatal("failed selection replaced audio")
+	}
+	d.AudioStream().Type = MediaTypeVideo
+	d.AudioStream().SampleRate = 1
+	if err := d.SelectAudioStream(selected, 0); err != nil {
+		t.Fatal(err)
+	}
+	if d.AudioStream().Type != MediaTypeAudio || d.AudioStream().SampleRate != 44100 {
+		t.Fatal("selected description did not come from the container")
+	}
+}
+
+func TestStreamsOwnIndependentCodecParameters(t *testing.T) {
+	d := openTrackFixture(t, multilingualFixture(t))
+	first, err := d.Streams()
+	if err != nil {
+		t.Fatal(err)
+	}
+	avformat.SetCodecParCodecID(first[4].CodecParameters(), 0)
+	second, err := d.Streams()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := NewSubtitleDecoder(&second[4])
+	if err != nil {
+		t.Fatalf("changing one catalog contaminated another: %v", err)
+	}
+	if err := sub.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAudioTrackSelectionDiscardsBufferedOldAudio(t *testing.T) {
+	d := openTrackFixture(t, multilingualFixture(t))
+	for i := 0; i < 8; i++ {
+		if _, err := d.DecodeVideo(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verifySelectedTrack(t, d, 3, 1200*time.Millisecond)
 }
 
 func TestAudioTrackSelectionPreservesTimeline(t *testing.T) {
@@ -264,10 +333,16 @@ func TestAudioTrackSelectionRejectsInvalidRequestsWithoutChangingSelection(t *te
 
 func TestAudioTrackSelectionReleasesResourcesAndRetainsVideoCodec(t *testing.T) {
 	path := multilingualFixture(t)
-	runtime.GC()
+	debug.FreeOSMemory()
 	before := handles.Count()
 	fds := openFileDescriptors()
-	for n := 0; n < 10; n++ {
+	iterations := 10
+	rss := int64(-1)
+	if os.Getenv("FFMPEG_STRESS") != "" {
+		iterations = 200
+		rss = residentMemoryBytes()
+	}
+	for n := 0; n < iterations; n++ {
 		d, err := NewDecoder(path, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -295,11 +370,17 @@ func TestAudioTrackSelectionReleasesResourcesAndRetainsVideoCodec(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	runtime.GC()
+	debug.FreeOSMemory()
 	if handles.Count() != before {
 		t.Fatalf("callback handles leaked: %d -> %d", before, handles.Count())
 	}
 	if after := openFileDescriptors(); fds >= 0 && after > fds+1 {
 		t.Fatalf("FD leak: %d -> %d", fds, after)
+	}
+	if after := residentMemoryBytes(); rss >= 0 && after >= 0 {
+		t.Logf("%d audio selections: RSS %d -> %d bytes", iterations*12, rss, after)
+		if after > rss+(64<<20) {
+			t.Fatalf("resident memory grew more than 64 MiB: %d -> %d", rss, after)
+		}
 	}
 }
