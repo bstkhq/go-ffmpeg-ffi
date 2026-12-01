@@ -147,7 +147,7 @@ func (d *SubtitleDecoder) StreamInfo() *StreamInfo {
 
 // Decode decodes a subtitle from a packet.
 // Returns (nil, nil) if no subtitle was decoded from this packet.
-// Text events larger than 1 MiB return an error rather than truncated text.
+// Text or ASS strings larger than 1 MiB return an error rather than truncated text.
 func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
