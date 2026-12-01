@@ -319,7 +319,7 @@ func TestAudioTrackSelectionRejectsInvalidRequestsWithoutChangingSelection(t *te
 	if err := d.SelectAudioStreamContext(canceled, 1, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
 	}
-	if err := d.SelectAudioStreamContext(nil, 1, 0); err == nil {
+	if err := d.SelectAudioStreamContext(nil, 1, 0); err == nil { //nolint:staticcheck // Verify the API rejects an invalid nil context (SA1012).
 		t.Fatal("accepted nil context")
 	}
 	if d.AudioStream().Index != 2 {
