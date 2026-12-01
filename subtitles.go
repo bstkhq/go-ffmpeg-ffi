@@ -73,9 +73,10 @@ type SubtitleRect struct {
 type SubtitleDecoder struct {
 	mu sync.Mutex
 
-	codecCtx          avcodec.Context
-	subtitleStreamIdx int
-	streamInfo        *StreamInfo
+	codecCtx            avcodec.Context
+	subtitleStreamIdx   int
+	streamInfo          *StreamInfo
+	packetDurationLimit int64
 
 	// AVSubtitle struct for decoding
 	subtitle unsafe.Pointer
@@ -146,12 +147,27 @@ func NewSubtitleDecoder(stream *StreamInfo) (*SubtitleDecoder, error) {
 	}
 	clearSubtitle(subtitle)
 
+	// Native display duration is uint32 milliseconds. Reserve UINT32_MAX for
+	// sticky cues and reject finite packet durations that would round to it or
+	// wrap. Compute ceil((UINT32_MAX - 0.5) * den / (1000 * num)) in ticks.
+	// Positive AVRational fields are int32, so the numerator fits uint64.
+	var packetDurationLimit int64
+	if stream.TimeBase.Num > 0 && stream.TimeBase.Den > 0 {
+		numerator := (2*uint64(math.MaxUint32) - 1) * uint64(stream.TimeBase.Den)
+		denominator := 2000 * uint64(stream.TimeBase.Num)
+		limit := numerator / denominator
+		if numerator%denominator != 0 {
+			limit++
+		}
+		packetDurationLimit = int64(limit)
+	}
 	info := *stream
 	return &SubtitleDecoder{
-		codecCtx:          codecCtx,
-		subtitleStreamIdx: stream.Index,
-		streamInfo:        &info,
-		subtitle:          subtitle,
+		codecCtx:            codecCtx,
+		subtitleStreamIdx:   stream.Index,
+		streamInfo:          &info,
+		packetDurationLimit: packetDurationLimit,
+		subtitle:            subtitle,
 	}, nil
 }
 
@@ -163,6 +179,8 @@ func (d *SubtitleDecoder) StreamInfo() *StreamInfo {
 // Decode decodes a subtitle from a packet.
 // Returns (nil, nil) if no subtitle was decoded from this packet.
 // Text or ASS strings larger than 1 MiB return an error rather than truncated text.
+// A finite packet duration that rounds to UINT32_MAX milliseconds or more is
+// rejected: the native field cannot distinguish it from persistence or overflow.
 func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -176,6 +194,10 @@ func (d *SubtitleDecoder) Decode(packet *Packet) (*Subtitle, error) {
 	}
 	if packet.StreamIndex() != d.subtitleStreamIdx {
 		return nil, nil
+	}
+
+	if d.packetDurationLimit > 0 && avcodec.GetPacketDuration(packet.ptr) >= d.packetDurationLimit {
+		return nil, errors.New("ffmpeg: finite subtitle duration exceeds native display range")
 	}
 
 	// Clear the subtitle struct

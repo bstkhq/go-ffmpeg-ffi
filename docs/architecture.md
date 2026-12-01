@@ -372,7 +372,9 @@ durations in milliseconds from the packet. Codec-provided display timing is
 preserved. An unknown packet timestamp remains `AV_NOPTS_VALUE`.
 `SubtitleEndTimeUntilNext` is the native `UINT32_MAX` millisecond marker: keep
 that subtitle visible until a replacement or clear event, rather than treating
-the marker as a finite duration. Plain-text start offsets are zero.
+the marker as a finite duration. Finite packet durations that round to this reserved
+value or exceed it are rejected before decoding, rather than wrapping the native
+32-bit millisecond field. Plain-text start offsets are zero.
 The codec captures the time base at construction; later edits to caller-visible
 descriptions cannot change its clock. Each decoded text or ASS
 string is preserved up to 1 MiB; larger strings fail explicitly instead of
