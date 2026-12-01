@@ -348,7 +348,8 @@ open every audio or subtitle codec.
 
 `BestStream(mediaType)` queries FFmpeg's preferred absolute stream index on the
 already-open input, including streams excluded by `DecoderOptions.Streams`.
-It returns `-1, nil` when absent and does not read packets, seek, open a codec,
+It returns `-1, nil` when no eligible stream is found and does not read packets,
+seek, open a codec,
 or modify the selection. The query searches the whole input, independently of
 `ProgramID`; callers selecting a specific program should use its stream list.
 A video-only player can record `BestStream(MediaTypeAudio)` at open and later

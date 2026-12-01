@@ -39,7 +39,7 @@ func (d *Decoder) Streams() ([]StreamInfo, error) {
 }
 
 // BestStream returns FFmpeg's preferred absolute stream index for mediaType
-// in the open input, or -1 with no error when no matching stream exists.
+// in the open input, or -1 with no error when FFmpeg finds no eligible stream.
 // This query inspects existing stream metadata: it does not read or seek the
 // input, open a codec, or change the selected streams. It searches the entire
 // input, independently of DecoderOptions.Streams and ProgramID.
