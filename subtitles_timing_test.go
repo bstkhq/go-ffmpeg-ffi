@@ -33,7 +33,11 @@ func TestSubtitleNativePacketTimeBase(t *testing.T) {
 			break
 		}
 	}
-	defer source.Free()
+	t.Cleanup(func() {
+		if err := source.Free(); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, tc := range []struct {
 		name          string
 		tb            Rational
@@ -64,7 +68,11 @@ func TestSubtitleNativePacketTimeBase(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer packet.Free()
+			t.Cleanup(func() {
+				if err := packet.Free(); err != nil {
+					t.Error(err)
+				}
+			})
 			avcodec.SetPacketPTS(packet.ptr, tc.pts)
 			avcodec.SetPacketDTS(packet.ptr, tc.pts)
 			avcodec.SetPacketDuration(packet.ptr, tc.duration)
