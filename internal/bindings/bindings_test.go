@@ -223,6 +223,63 @@ func TestValidateSharedSWResampleMajor(t *testing.T) {
 	}
 }
 
+func TestCoreRejectsMixedNativeSWResample(t *testing.T) {
+	for _, family := range []int{5, 6} {
+		for _, mixed := range []bool{false, true} {
+			for _, unversioned := range []bool{false, true} {
+				t.Run(fmt.Sprintf("family=%d/mixed=%v/unversioned=%v", family, mixed, unversioned), func(t *testing.T) {
+					layout, _ := abi.ForFFmpegMajor(family)
+					util, codec, format := version(57, 28, 100), version(59, 37, 100), version(59, 27, 100)
+					if family == 6 {
+						util, codec, format = version(58, 29, 100), version(60, 31, 102), version(60, 16, 100)
+					}
+					major := func(value int) int {
+						if unversioned {
+							return 0
+						}
+						return value
+					}
+					fake := newFakeDynamicLoader(map[string]uint32{
+						platformLibraryName("avutil", major(layout.AVUtilMajor)):     util,
+						platformLibraryName("avcodec", major(layout.AVCodecMajor)):   codec,
+						platformLibraryName("avformat", major(layout.AVFormatMajor)): format,
+					})
+					dependencyFamily := family
+					if mixed {
+						dependencyFamily = 11 - family
+					}
+					dependencyVersion := version(4, 7, 100)
+					if dependencyFamily == 6 {
+						dependencyVersion = version(4, 12, 100)
+					}
+					loader := fake.loader()
+					originalVersion := loader.version
+					loader.version = func(handle uintptr, symbol string) (func() uint32, error) {
+						if strings.Contains(fake.handles[handle], "avcodec") && symbol == "swresample_version" {
+							return func() uint32 { return dependencyVersion }, nil
+						}
+						return originalVersion(handle, symbol)
+					}
+					core, err := selectCoreLibrariesFromSearchPaths(loader, []string{"/priority", "/fallback"})
+					if !mixed {
+						if err != nil {
+							t.Fatal(err)
+						}
+						closeCoreLibraries(loader, core)
+					} else if !errors.Is(err, abi.ErrUnsupported) {
+						t.Fatalf("mixed native dependency: got %v, want ErrUnsupported", err)
+					}
+					for name := range fake.versions {
+						if !fake.wasClosed(name) {
+							t.Errorf("candidate handle %s was not released", name)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestValidateLibraryVersionFFmpeg8(t *testing.T) {
 	layout, ok := abi.ForFFmpegMajor(8)
 	if !ok {
@@ -295,10 +352,13 @@ func (f *fakeDynamicLoader) loader() dynamicLoader {
 			}
 			return nil
 		},
-		version: func(handle uintptr, _ string) (func() uint32, error) {
+		version: func(handle uintptr, symbol string) (func() uint32, error) {
 			name, ok := f.handles[handle]
 			if !ok {
 				return nil, fmt.Errorf("unknown handle %d", handle)
+			}
+			if !strings.Contains(filepath.Base(name), strings.TrimSuffix(symbol, "_version")) {
+				return nil, fmt.Errorf("missing symbol %s in %s", symbol, name)
 			}
 			value := f.versions[name]
 			return func() uint32 { return value }, nil

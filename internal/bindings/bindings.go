@@ -159,6 +159,9 @@ func selectCoreLibrariesFromSearchPaths(loader dynamicLoader, paths []string) (c
 			if err == nil {
 				return core, nil
 			}
+			if errors.Is(err, abi.ErrUnsupported) {
+				return coreLibraries{}, err
+			}
 		}
 		failures = append(failures, fmt.Sprintf("no complete supported FFmpeg family in %s", path))
 	}
@@ -171,6 +174,9 @@ func selectCoreLibrariesByName(loader dynamicLoader, failures []string) (coreLib
 		core, err := openCoreFamily(loader, layout, false)
 		if err == nil {
 			return core, nil
+		}
+		if errors.Is(err, abi.ErrUnsupported) {
+			return coreLibraries{}, err
 		}
 		failures = append(failures, fmt.Sprintf("FFmpeg %d: %v", layout.FFmpegMajor, err))
 	}
@@ -267,8 +273,47 @@ func openCoreFamilyWith(loader dynamicLoader, wanted abi.Layout, unversioned boo
 		)
 		return coreLibraries{}, err
 	}
+	err = validateCoreDependencies(loader, core)
+	if err != nil {
+		return coreLibraries{}, err
+	}
 
 	return core, nil
+}
+
+func validateCoreDependencies(loader dynamicLoader, core coreLibraries) error {
+	if core.layout.FFmpegMajor != 5 && core.layout.FFmpegMajor != 6 {
+		return nil
+	}
+	// dlsym on a library handle also searches that library's dependencies.
+	// Inspect the dependency actually resolved by the native linker, rather
+	// than a separately opened optional library that might be a different copy.
+	// Minimal codec builds need not depend on swresample at all.
+	for _, library := range []loadedLibrary{core.avcodec, core.avformat} {
+		versionFn, err := loader.version(library.handle, "swresample_version")
+		if err != nil {
+			continue
+		}
+		if err := validateLibraryVersion(core.layout, "swresample", versionFn()); err != nil {
+			return fmt.Errorf("native dependency of %s: %w", library.path, err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		// GetProcAddress does not search imports. A name-only LoadLibrary
+		// reuses the already loaded DLL with this basename, including an
+		// import of avcodec, rather than opening a different absolute path.
+		dependency, err := openExactLibrary(loader, platform.FormatLibraryName("swresample", 4))
+		if err != nil {
+			return nil // No native dependency and no optional DLL installed.
+		}
+		defer func() { _ = loader.close(dependency.handle) }()
+		versionFn, err := loader.version(dependency.handle, "swresample_version")
+		if err != nil {
+			return err
+		}
+		return validateLibraryVersion(core.layout, "swresample", versionFn())
+	}
+	return nil
 }
 
 func openExactLibrary(loader dynamicLoader, path string) (loadedLibrary, error) {

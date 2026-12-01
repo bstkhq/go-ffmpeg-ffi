@@ -52,7 +52,7 @@ family.
 
 FFmpeg 5.1 has the same feature and test contract as the other supported
 families: pinned source, header-layout verification, shim, complete suite,
-race detection and lifecycle/audio-selection stress. Its Debian 12 deployment
+race detection and decoder lifecycle stress. Its Debian 12 deployment
 use also requires native Linux arm64 CI; this does not qualify a physical Pi4.
 
 ## Desktop platform boundary
