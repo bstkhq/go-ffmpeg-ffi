@@ -25,20 +25,24 @@ The runtime loader recognizes these stable FFmpeg ABI families:
 
 | FFmpeg | Core majors (`avutil/avcodec/avformat`) | CI evidence |
 | --- | --- | --- |
+| 5.1 | `57/59/59` | 5.1.9; Linux amd64 and arm64 jobs |
 | 6.x | `58/60/60` | 6.0.1 and 6.1.6 |
 | 7.x | `59/61/61` | 7.0.3 and 7.1.5 |
 | 8.x | `60/62/62` | 8.0.3 and 8.1.2 |
 | 9.x | `61/63/63` | 9.0.1 |
 
-Every pin is built from official FFmpeg source on Linux amd64. CI verifies the
+Every pin is built from official FFmpeg source on Linux amd64, with an additional
+native arm64 job for 5.1.9. CI verifies the
 selected version, checks public structure layouts against its headers, builds
-the matching shim, and runs the package and integration suite. Testing the
+the matching shim, and runs the package/integration suite, race detection and
+audio-selection/lifecycle stress. Testing the
 latest supported patch of each stable release line exercises header and build
 differences without claiming that every historical patch is separately tested.
 
-FFmpeg 5.1 remains a legacy candidate in the architecture, but it is not part
-of the current required CI matrix and should not be selected for new projects.
-FFmpeg 4.x and older, future major versions, and development snapshots are
+FFmpeg 5.1 is a required support target, including multilingual playback.
+The loader requires at least `57.28.100/59.37.100/59.27.100`; FFmpeg 5.0 shares
+the major tuple but lacks the required channel-layout interface and is rejected.
+FFmpeg 5.0, 4.x and older, future major versions, and development snapshots are
 unsupported until explicitly added and qualified.
 
 Optional libraries must belong to the same FFmpeg family. The enabled codecs,
@@ -49,8 +53,8 @@ FFmpeg configure flags and native platform.
 
 | Target | Compile | Runtime/integration | Remaining qualification |
 | --- | --- | --- | --- |
-| Linux `amd64` | Yes | Native CI; complete FFmpeg 6–9 matrix, ABI probe, shim, unit and integration tests. | Hardware acceleration and workload-specific performance remain device/build dependent. |
-| Linux `arm64` | Supported source set and prebuilt shim | No dedicated native runtime job in the current CI workflow. | Add pinned native runtime evidence where required by a shipping product. |
+| Linux `amd64` | Yes | Native CI; complete FFmpeg 5.1–9 matrix, ABI probe, shim, unit and integration tests. | Hardware acceleration and workload-specific performance remain device/build dependent. |
+| Linux `arm64` | Supported source set and prebuilt shim | Required native FFmpeg 5.1.9 CI with ABI probe, shim, full suite, race and stress. | Physical device performance and codecs remain unqualified; CI is not a Pi4 benchmark. |
 | macOS `amd64` | Yes | Native Intel runner with Homebrew FFmpeg, ABI probe, shim and integration tests. | VideoToolbox and sustained performance require named hardware/build evidence. |
 | macOS `arm64` | Yes | Native Apple Silicon runner with Homebrew FFmpeg, ABI probe, shim and integration tests. | Same VideoToolbox/device qualification boundary. |
 | Windows `amd64` | Yes | Native runner with the public Gyan FFmpeg 9.0.1 shared build, ABI probe, shim and integration tests. | D3D11VA/DXVA2 and workload-specific performance are not implied. |

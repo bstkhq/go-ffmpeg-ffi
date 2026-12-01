@@ -172,13 +172,21 @@ jobs:
 
   # Test every supported FFmpeg release line on one pinned platform.
   test-with-ffmpeg-linux:
-    runs-on: ubuntu-latest
-    name: Test (Linux amd64, FFmpeg ${{ matrix.ffmpeg }})
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
+    name: Test (Linux ${{ matrix.arch || 'amd64' }}, FFmpeg ${{ matrix.ffmpeg }})
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
+          - ffmpeg: '5.1.9'
+            major: '5'
+            sha256: 'd9b593bb2ba93d4b50f74177e0cdcd41747e708596367deed0c30348a71dd176'
+          - ffmpeg: '5.1.9'
+            major: '5'
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            sha256: 'd9b593bb2ba93d4b50f74177e0cdcd41747e708596367deed0c30348a71dd176'
           - ffmpeg: '6.0.1'
             major: '6'
             sha256: '9b16b8731d78e596b4be0d720428ca42df642bb2d78342881ff7f5bc29fc9623'
@@ -226,7 +234,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.FFMPEG_PREFIX }}
-          key: ffmpeg-linux-amd64-${{ matrix.ffmpeg }}-v1
+          key: ffmpeg-linux-${{ matrix.arch || 'amd64' }}-${{ matrix.ffmpeg }}-v1
 
       - name: Build FFmpeg ${{ matrix.ffmpeg }}
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
@@ -286,6 +294,19 @@ jobs:
         env:
           CGO_ENABLED: "0"
           FFMPEG_SHIM_DIR: ${{ github.workspace }}/shim
+
+      - name: Run race suite
+        run: go test -race -count=1 -timeout=5m -p=4 ./...
+        env:
+          CGO_ENABLED: "1"
+          FFMPEG_SHIM_DIR: ${{ github.workspace }}/shim
+
+      - name: Stress audio selection and decoder lifecycle
+        run: go test -count=1 -timeout=3m -run 'Test(AudioTrackSelectionReleasesResources|DecoderLifecycleStress)' -v .
+        env:
+          CGO_ENABLED: "0"
+          FFMPEG_SHIM_DIR: ${{ github.workspace }}/shim
+          FFMPEG_STRESS: "1"
 
   # Test with FFmpeg (Windows amd64). Windows ARM64 has no public native
   # GitHub-hosted runner, so it is covered by the compile matrix above.
